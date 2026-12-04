@@ -75,5 +75,30 @@
     }
     return { time: Math.max(0, time - inserted), frozen: false };
   }
-  return { plan, outputEvents, outputDuration, sourceAt };
+  /* Video packs: one whole video per clip, and the clips can be any length. Fit the shared ad
+     settings to one video — show earlier, fewer times, a shorter picture banner — so a short video
+     still gets its banner instead of failing the whole pack. Returns a per-clip override for plan(). */
+  function fitClip(config, duration, getAsset = () => null) {
+    const round = v => Math.floor(v * 1000) / 1000;
+    const ids = config.assetIds || [], freeze = config.freezeOnAd === true;
+    const animated = ids.some(id => getAsset(id)?.animated);
+    let length = Math.max(0, ...ids.map(id => { const a = getAsset(id); return a?.animated ? Number(a.duration) || 0 : Number(config.duration ?? 6); }));
+    const padding = Math.min(Number(config.endPadding ?? 3), duration * .1);
+    const fit = { endPadding: round(padding) };
+    let latest = duration - padding - (freeze ? 0 : length);
+    if (latest < 0) {
+      // A video banner longer than the video can only be shown on a frozen frame.
+      if (animated) return { ...fit, count: 0 };
+      length = Math.max(.2, (duration - padding) * .6); fit.duration = round(length);
+      latest = duration - padding - length;
+      if (latest < 0) return { ...fit, count: 0 };
+    }
+    let first = Number(config.firstStart ?? 26);
+    if (first > latest) first = latest * .25;
+    const spacing = (freeze ? 0 : length) + Number(config.minGap ?? 8), wanted = Number(config.count ?? 2);
+    fit.firstStart = round(first);
+    fit.count = spacing > 0 ? Math.min(wanted, 1 + Math.floor((latest - first) / spacing + 1e-9)) : wanted;
+    return fit;
+  }
+  return { plan, outputEvents, outputDuration, sourceAt, fitClip };
 });

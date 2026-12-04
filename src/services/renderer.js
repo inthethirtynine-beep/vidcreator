@@ -5,7 +5,7 @@ const { renderClip, getVideoInfo } = require('./ffmpeg');
 const encoder = require('./encoder');
 const { killTree } = require('./process');
 const { createSegments } = require('./slicer');
-const { plan, outputDuration } = require('../../public/js/ad-schedule');
+const { plan, outputDuration, fitClip } = require('../../public/js/ad-schedule');
 const { getAsset } = require('../routes/banners');
 const JOBS_DIR = path.resolve(__dirname, '../../renders');
 let renderQueue = Promise.resolve();
@@ -77,29 +77,71 @@ async function startRenderJob(videoPath, template, sliceConfig, adConfig, option
   const segments = createSegments(videoInfo.duration, sliceConfig);
   // Ads are scheduled in output time: with a speed change a clip lasts duration / speed.
   const speed = Math.max(.25, Math.min(4, Number(template.framing?.speed) || 1));
-  const adPlans = plan(adConfig, segments.map(segment => ({ ...segment, duration: segment.duration / speed })), getAsset).map(events => events.map(event => {
+  const adPlans = withAssets(plan(adConfig, segments.map(segment => ({ ...segment, duration: segment.duration / speed })), getAsset));
+  return queueJob(jobId, { videoPath, template, segments, videoInfo, adPlans, join: !!options.join, name: options.name || null });
+}
+
+function withAssets(plans) {
+  return plans.map(events => events.map(event => {
     const asset = getAsset(event.assetId);
     if (!asset || !fs.existsSync(asset.filePath)) throw new Error('Рекламный баннер не найден. Загрузи его заново.');
     return { ...event, asset };
   }));
+}
 
+/* "Keep the source format": each video of a pack is rendered at its own size, untouched apart from the ads. */
+function sourceTemplate(info, fps) {
+  const even = v => Math.max(2, Math.round(v / 2) * 2);
+  return {
+    name: 'Как в исходнике',
+    output: { width: even(info.width), height: even(info.height), aspectRatio: 'source', preset: 'fast', crf: 20, audioBitrate: '192k', fps },
+    framing: { zoom: 1, x: .5, y: .5, background: 'black', blur: 0, opacity: 0, radius: 0, shadow: 0, speed: 1 },
+    colorCorrection: { brightness: 0, contrast: 1, saturation: 1 },
+    textOverlays: [], watermark: { enabled: false }, transitions: { fadeIn: 0, fadeOut: 0 }, audio: { volume: 1, fadeIn: 0, fadeOut: 0 },
+  };
+}
+
+/**
+ * A pack of videos: every video becomes one whole clip with ads, and the pack downloads as one ZIP.
+ * items: [{ path, name }]. template null = keep each video's own size.
+ */
+async function startPackJob(items, template, adConfig, options = {}) {
+  if (!Array.isArray(items) || !items.length || items.length > 200) throw new Error('В паке должно быть от 1 до 200 видео');
+  const infos = await Promise.all(items.map(item => getVideoInfo(item.path)));
+  const fps = options.fps ?? 30;
+  const segments = items.map((item, index) => {
+    const info = infos[index];
+    if (!(info.duration > 0) || !info.width) throw new Error(`${item.name}: не удалось прочитать видео`);
+    // Numbered so names stay unique and the pack keeps its order; only safe characters go into the URL.
+    const base = String(item.name || 'video').replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N}_-]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'video';
+    return {
+      index, start: 0, end: info.duration, duration: info.duration, source: item.path, name: item.name,
+      fileName: `${String(index + 1).padStart(2, '0')}_${base}.mp4`,
+      ...(template ? {} : { template: sourceTemplate(info, fps) }),
+    };
+  });
+  // Shared settings, fitted to each video's length (a 15-second video gets an earlier, single show).
+  const config = adConfig?.enabled
+    ? { ...adConfig, starts: undefined, staticDurations: undefined, clips: Object.fromEntries(segments.map((s, i) => [i, fitClip(adConfig, s.duration, getAsset)])) }
+    : adConfig;
+  const adPlans = withAssets(plan(config, segments, getAsset));
+  const job = queueJob(uuidv4(), { videoPath: null, template, segments, videoInfo: null, adPlans, pack: true, name: options.name || `Пак · ${items.length} видео` });
+  job.withoutAds = adConfig?.enabled ? adPlans.filter(events => !events.length).length : 0;
+  return job;
+}
+
+function queueJob(jobId, fields) {
   // Create output directory for this job
   const outputDir = path.join(__dirname, '../../renders', jobId);
   fs.mkdirSync(outputDir, { recursive: true });
 
   const job = {
     id: jobId,
-    videoPath,
-    template,
-    segments,
-    videoInfo,
-    adPlans,
-    join:!!options.join,
-    name:options.name||null,
+    ...fields,
     outputDir,
     status: 'queued',
     currentSegment: 0,
-    totalSegments: segments.length,
+    totalSegments: fields.segments.length,
     overallProgress: 0,
     results: [],
     errors: [],
@@ -159,11 +201,13 @@ async function processJob(jobId) {
     while (!control.cancelled && next < job.segments.length) {
       const i = next++, segment = job.segments[i];
       job.currentSegment = i;
-      const outputFileName = `clip_${String(i + 1).padStart(3, '0')}.mp4`;
+      const outputFileName = segment.fileName || `clip_${String(i + 1).padStart(3, '0')}.mp4`;
+      // A pack renders a different source (and, kept at source size, its own template) per clip.
+      const template = segment.template || job.template;
       const outputPath = path.join(job.outputDir, outputFileName);
       sendSSE(jobId, 'segment_start', { segmentIndex: i, totalSegments: job.totalSegments, start: segment.start, end: segment.end });
       try {
-        await renderClip(job.videoPath, outputPath, segment.start, segment.duration, job.template,
+        await renderClip(segment.source || job.videoPath, outputPath, segment.start, segment.duration, template,
           value => { progress[i] = value; report(); },
           job.adPlans?.[i] || [], { control, encoder: kind, threads, fast });
         progress[i] = 100;
@@ -174,7 +218,8 @@ async function processJob(jobId) {
           start: segment.start,
           end: segment.end,
           duration: segment.duration,
-          outputDuration: outputDuration(segment.duration / (Number(job.template.framing?.speed) || 1), job.adPlans?.[i]),
+          ...(segment.name ? { name: segment.name } : {}),
+          outputDuration: outputDuration(segment.duration / (Number(template.framing?.speed) || 1), job.adPlans?.[i]),
           adEvents: (job.adPlans?.[i] || []).map(({ asset, ...event }) => event),
         });
         sendSSE(jobId, 'segment_complete', { segmentIndex: i, fileName: outputFileName });
@@ -300,6 +345,7 @@ function cancelJob(jobId) {
 
 module.exports = {
   startRenderJob,
+  startPackJob,
   cancelJob,
   deleteJob,
   deleteFinishedJobs,
@@ -307,5 +353,5 @@ module.exports = {
   getAllJobs,
   addSSEClient,
   removeSSEClient,
-  isVideoBusy: videoPath => Array.from(jobs.values()).some(job => job.videoPath === videoPath && ['queued','processing'].includes(job.status)),
+  isVideoBusy: videoPath => Array.from(jobs.values()).some(job => (job.videoPath === videoPath || job.segments?.some(s => s.source === videoPath)) && ['queued','processing'].includes(job.status)),
 };

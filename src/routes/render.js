@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const path = require('path');
 const fs = require('fs');
-const { startRenderJob, getJob, getAllJobs, addSSEClient, removeSSEClient, cancelJob, deleteJob, deleteFinishedJobs } = require('../services/renderer');
+const { startRenderJob, startPackJob, getJob, getAllJobs, addSSEClient, removeSSEClient, cancelJob, deleteJob, deleteFinishedJobs } = require('../services/renderer');
 
 const UPLOADS_DIR = path.join(__dirname, '../../uploads');
 const TEMPLATES_DIR = path.join(__dirname, '../../data/templates');
@@ -64,6 +64,39 @@ router.post('/start', async (req, res) => {
       totalSegments: job.totalSegments,
       segments: job.segments,
     });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// POST /api/render/pack — a pack of videos, each rendered whole with the ad banner, as one job
+router.post('/pack', async (req, res) => {
+  try {
+    const { videoIds, templateId, adConfig, fps } = req.body;
+    if (!Array.isArray(videoIds) || !videoIds.length) return res.status(400).json({ error: 'Добавь в пак хотя бы одно видео' });
+    if (![...videoIds, templateId || 'source'].every(id => /^[a-zA-Z0-9-]+$/.test(id))) return res.status(400).json({ error: 'Некорректный идентификатор' });
+    if (!adConfig?.enabled || !adConfig.assetIds?.length) return res.status(400).json({ error: 'Выбери рекламный баннер' });
+    const items = videoIds.map(id => {
+      const dir = path.join(UPLOADS_DIR, id);
+      const manifest = path.join(dir, 'video.json');
+      if (fs.existsSync(manifest)) {
+        const video = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+        if (fs.existsSync(video.path)) return { path: video.path, name: video.originalName };
+      }
+      const file = fs.existsSync(dir) && fs.readdirSync(dir).find(f => /\.(mp4|mkv|avi|mov|webm|flv|wmv)$/i.test(f));
+      if (!file) throw new Error('Одно из видео пака не найдено. Загрузи его заново.');
+      return { path: path.join(dir, file), name: file };
+    });
+    const output = [0, 24, 25, 30, 50, 60].includes(Number(fps)) ? Number(fps) : 30;
+    let template = null;
+    if (templateId && templateId !== 'source') {
+      const templatePath = path.join(TEMPLATES_DIR, `${templateId}.json`);
+      if (!fs.existsSync(templatePath)) return res.status(404).json({ error: 'Шаблон не найден' });
+      template = JSON.parse(fs.readFileSync(templatePath, 'utf-8'));
+      template.output = { ...template.output, fps: output };
+    }
+    const job = await startPackJob(items, template, adConfig, { fps: output });
+    res.status(201).json({ jobId: job.id, status: job.status, totalSegments: job.totalSegments, withoutAds: job.withoutAds });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

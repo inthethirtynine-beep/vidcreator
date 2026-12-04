@@ -226,24 +226,16 @@ let ytPollInterval = null;
 
 function setImportMode(mode) {
   currentImportMode = mode;
-  const fileBtn = document.getElementById('import-tab-file');
-  const ytBtn = document.getElementById('import-tab-yt');
-  const filePanel = document.getElementById('import-file-panel');
-  const ytPanel = document.getElementById('import-yt-panel');
-
-  if (mode === 'youtube') {
-    fileBtn.classList.remove('active');
-    ytBtn.classList.add('active');
-    filePanel.style.display = 'none';
-    ytPanel.style.display = 'block';
-    refreshYouTubeEngine();
-    loadYouTubeAuth();
-  } else {
-    ytBtn.classList.remove('active');
-    fileBtn.classList.add('active');
-    ytPanel.style.display = 'none';
-    filePanel.style.display = 'block';
-  }
+  // file = one video, youtube = by link, pack = several videos that all get the ad banner.
+  const modes = { file: ['import-tab-file', 'import-file-panel'], youtube: ['import-tab-yt', 'import-yt-panel'], pack: ['import-tab-pack', 'import-pack-panel'] };
+  Object.entries(modes).forEach(([key, [tab, panel]]) => {
+    document.getElementById(tab).classList.toggle('active', key === mode);
+    document.getElementById(panel).style.display = key === mode ? 'block' : 'none';
+  });
+  // The library picker and the single-video card belong to the one-video modes (hidden by CSS).
+  document.getElementById('step-upload').classList.toggle('pack-mode', mode === 'pack');
+  if (mode === 'youtube') { refreshYouTubeEngine(); loadYouTubeAuth(); }
+  if (mode === 'pack' && typeof renderPack === 'function') renderPack();
 }
 
 // ---- YouTube import (local yt-dlp) ----

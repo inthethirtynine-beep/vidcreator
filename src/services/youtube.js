@@ -128,7 +128,10 @@ function install(force = false) {
 
 function validateUrl(value) {
   let url;
-  try { url = new URL(String(value || '').trim()); } catch { throw new Error('Вставь ссылку на видео YouTube'); }
+  // Links copied without the scheme ("www.youtube.com/watch?v=…", "youtu.be/…") get https:// added.
+  let text = String(value || '').trim();
+  if (text && !/^[a-z][a-z\d+.-]*:\/\//i.test(text)) text = 'https://' + text.replace(/^\/+/, '');
+  try { url = new URL(text); } catch { throw new Error('Вставь ссылку на видео YouTube'); }
   if (!['https:', 'http:'].includes(url.protocol) || !HOSTS.includes(url.hostname)) throw new Error('Нужна ссылка youtube.com или youtu.be');
   return url.toString();
 }
@@ -143,6 +146,8 @@ function explain(stderr) {
   if (/confirm you.?re not a bot|Sign in to confirm/i.test(text)) return 'YouTube просит подтвердить, что ты не бот (так бывает с VPN). Нужен вход в YouTube: выбери браузер или загрузи cookies.txt во вкладке «По ссылке YouTube» → «Вход в YouTube» и повтори.';
   if (/age|inappropriate/i.test(text)) return 'Видео с возрастным ограничением. Нужен вход в YouTube: выбери браузер или загрузи cookies.txt во вкладке «По ссылке YouTube» → «Вход в YouTube».';
   if (/Private video/i.test(text)) return 'Это приватное видео, скачать его нельзя.';
+  // YouTube changed its player and this yt-dlp can no longer read the streams: only an update helps.
+  if (/challenge solving failed|No video formats found|Requested format is not available/i.test(stderr)) return 'YouTube обновил свой плеер, и эта версия yt-dlp его больше не понимает. Нажми «Обновить yt-dlp» в импорте с YouTube и повтори.';
   if (/Video unavailable|not available/i.test(text)) return 'Видео недоступно: удалено, скрыто или закрыто для твоей страны.';
   if (/live event|is live|premieres/i.test(text)) return 'Трансляции и премьеры можно скачать только после окончания.';
   if (/ffmpeg/i.test(text)) return 'yt-dlp не нашёл FFmpeg для склейки видео и звука.';

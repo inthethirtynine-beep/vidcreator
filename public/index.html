@@ -63,6 +63,9 @@
               <button type="button" class="import-tab-btn" id="import-tab-yt" onclick="setImportMode('youtube')">
                 <span class="yt-logo-badge"><svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false" data-bi="play-fill"><use href="/icons/bi.svg#bi-play-fill"></use></svg></span> По ссылке YouTube
               </button>
+              <button type="button" class="import-tab-btn" id="import-tab-pack" onclick="setImportMode('pack')">
+                <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false" data-bi="collection-play-fill"><use href="/icons/bi.svg#bi-collection-play-fill"></use></svg> Пак видео
+              </button>
             </div>
 
             <div id="upload-area"><select id="source-library" class="form-select library-select" aria-label="Ранее загруженные видео" onchange="restoreSource(this.value)"><option value="">Ранее загруженные видео…</option></select><div style="height:14px"></div>
@@ -153,6 +156,41 @@
                   <div class="yt-card__foot"><span id="yt-engine-version"></span><button type="button" class="studio-help-link" id="yt-engine-update" onclick="installYouTubeEngine(true)" hidden>Обновить yt-dlp</button></div>
                 </div>
               </div>
+              <!-- Mode 3: a pack of videos, each gets the ad banner -->
+              <div id="import-pack-panel" style="display:none;">
+                <div class="yt-card pack">
+                  <div class="yt-card__head">
+                    <div class="yt-card__title"><svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false" data-bi="badge-ad-fill"><use href="/icons/bi.svg#bi-badge-ad-fill"></use></svg> Реклама на весь пак</div>
+                    <span class="yt-engine" id="pack-summary">Пак пуст</span>
+                  </div>
+                  <p class="yt-card__text">Загрузи сразу несколько видео — на каждое ляжет рекламный баннер. Видео не режутся: каждое выходит целиком, а весь пак скачивается одним архивом.</p>
+
+                  <div class="upload-zone pack-zone" id="pack-zone" role="button" tabindex="0" aria-label="Выбрать видео для пака" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('pack-input').click()}">
+                    <div class="upload-zone__icon"><svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false" data-bi="collection-play-fill"><use href="/icons/bi.svg#bi-collection-play-fill"></use></svg></div>
+                    <div class="upload-zone__title">Перетащи сюда видео пака</div>
+                    <div class="upload-zone__subtitle">можно выбрать сразу все файлы · MP4, MOV, MKV, WEBM</div>
+                    <input type="file" id="pack-input" class="upload-zone__input" accept="video/*" multiple>
+                  </div>
+                  <ul class="pack-list" id="pack-list" aria-label="Видео в паке"></ul>
+
+                  <div class="pack-section">
+                    <div class="pack-section__head"><span>Рекламный баннер</span><label class="studio-help-link pack-banner-upload"><svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false" data-bi="plus-circle-fill"><use href="/icons/bi.svg#bi-plus-circle-fill"></use></svg> Загрузить баннер<input type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov" multiple hidden onchange="uploadPackBanner(this.files);this.value=''"></label></div>
+                    <div class="ad-library pack-banners" id="pack-banners"></div>
+                  </div>
+
+                  <div class="form-row">
+                    <div class="form-group"><label class="form-label" for="pack-template">Формат видео</label><select id="pack-template" class="form-select" onchange="setPackOption('template',this.value)"><option value="source">Как в исходнике</option></select></div>
+                    <div class="form-group"><label class="form-label" for="pack-position">Где баннер</label><select id="pack-position" class="form-select" onchange="setPackPosition(this.value)"><option value="top">Сверху</option><option value="center">По центру</option><option value="bottom">Снизу</option><option value="custom" hidden>Как на шаге «Реклама»</option></select></div>
+                  </div>
+                  <div class="form-row">
+                    <div class="form-group"><label class="form-label" for="pack-shows">Показов в каждом видео</label><input id="pack-shows" class="form-input" type="number" min="1" max="20" step="1" onchange="setPackOption('count',this.value)"></div>
+                    <div class="form-group"><label class="form-label" for="pack-first">Первый показ, сек</label><input id="pack-first" class="form-input" type="number" min="0" max="86400" step="0.5" onchange="setPackOption('firstStart',this.value)"></div>
+                  </div>
+                  <label class="ad-toggle"><input id="pack-freeze" type="checkbox" onchange="setPackOption('freezeOnAd',this.checked)">Стоп-кадр и пауза звука на время рекламы</label>
+                  <p class="ad-help">Размер, анимация, скругление и тень — как на шаге «Реклама и экспорт». Коротким видео достанется меньше показов, и первый покажется раньше.</p>
+                  <div class="pack-actions"><button type="button" class="studio-help-link" id="pack-clear" onclick="clearPack()">Очистить пак</button><button type="button" class="btn btn--primary" id="pack-start" onclick="startPack()">Наложить рекламу</button></div>
+                </div>
+              </div>
             </div>
 
             <!-- Video Info (shown after upload) -->
@@ -182,6 +220,7 @@
                   <div style="margin-top: var(--space-md); display: flex; gap: var(--space-sm);">
                     <button class="btn btn--ghost btn--sm" onclick="removeVideo()" title="Удалить файл с диска"><svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false" data-bi="trash3-fill"><use href="/icons/bi.svg#bi-trash3-fill"></use></svg> Удалить</button>
                     <button class="btn btn--secondary btn--sm" onclick="changeSource()" title="Выбрать другое видео, этот файл останется в библиотеке"><svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false" data-bi="collection-play-fill"><use href="/icons/bi.svg#bi-collection-play-fill"></use></svg> Другое видео</button>
+                    <button class="btn btn--secondary btn--sm" onclick="changeSource();setImportMode('pack')" title="Несколько видео сразу, на каждое — рекламный баннер"><svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false" data-bi="badge-ad-fill"><use href="/icons/bi.svg#bi-badge-ad-fill"></use></svg> Пак видео</button>
                     <button class="btn btn--primary btn--sm" onclick="activateStep(2)">Далее <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false" data-bi="arrow-right-circle-fill"><use href="/icons/bi.svg#bi-arrow-right-circle-fill"></use></svg></button>
                   </div>
                 </div>
@@ -720,6 +759,6 @@
     </div>
   </div>
 
-  <script src="/js/icons.js"></script><script src="/js/ad-schedule.js"></script><script src="/js/app.js"></script><script src="/js/studio.js"></script><script src="/js/canvas-editor.js"></script><script src="/js/studio-reaction.js"></script><script src="/js/editor-model.js"></script><script src="/js/editor-app.js"></script><script src="/js/editor-tools.js"></script><script src="/js/editor-interactions.js"></script><script src="/js/editor-media.js"></script>
+  <script src="/js/icons.js"></script><script src="/js/ad-schedule.js"></script><script src="/js/app.js"></script><script src="/js/studio.js"></script><script src="/js/pack.js"></script><script src="/js/canvas-editor.js"></script><script src="/js/studio-reaction.js"></script><script src="/js/editor-model.js"></script><script src="/js/editor-app.js"></script><script src="/js/editor-tools.js"></script><script src="/js/editor-interactions.js"></script><script src="/js/editor-media.js"></script>
 </body>
 </html>

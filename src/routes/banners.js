@@ -25,6 +25,14 @@ async function preparePreview(asset) {
     if (!fs.existsSync(previewFile)) await execFile('ffmpeg', ['-hide_banner','-loglevel','error','-y','-ignore_loop','1','-i',asset.filePath,'-vf','scale=640:-2:flags=lanczos','-an','-c:v','libvpx-vp9','-pix_fmt','yuva420p','-auto-alt-ref','0','-crf','30','-b:v','0',previewFile], { windowsHide: true });
     asset.previewUrl = `/uploads/banners/${asset.id}.preview.webm`;
   }
+  // A still from the middle of a video banner for the library cards (the first frame is often black).
+  if (asset.animated && !/\.gif$/i.test(asset.filePath)) {
+    const posterFile = path.join(ROOT, `${asset.id}.poster.jpg`);
+    if (!fs.existsSync(posterFile)) {
+      try { await execFile('ffmpeg', ['-hide_banner','-loglevel','error','-y','-ss',String(Math.min(2, (asset.duration || 2) / 2)),'-i',asset.filePath,'-frames:v','1','-vf','scale=320:-2','-q:v','4',posterFile], { windowsHide: true }); } catch { /* the card falls back to the video */ }
+    }
+    if (fs.existsSync(posterFile)) asset.posterUrl = `/uploads/banners/${asset.id}.poster.jpg`;
+  }
   return asset;
 }
 router.get('/', async (req, res, next) => {
